@@ -447,13 +447,13 @@ static int openInput(int format) {
 		case DATA_FORMAT_DVB:
 			log_message(TRACE, "set up DVB filter");
 			filters->AddFilter(0x14, 0x70, 0xfc); // TOT && TDT
-			filters->AddFilter(0x11, 0x42, 0xff); // SDT
+			filters->AddFilter(0x11, 0x42, 0xfb); // SDT Actual (0x42) and Other (0x46)
 			filters->AddFilter(dvb_eit_pid, 0x00, 0x00);
 			break;
 		case DATA_FORMAT_FREESAT:
 			log_message(TRACE, "set up Freesat filter");
 			filters->AddFilter(0x14, 0x70, 0xfc); // TOT && TDT
-			filters->AddFilter(0x11, 0x42, 0xff); // SDT
+			filters->AddFilter(0x11, 0x42, 0xfb); // SDT Actual (0x42) and Other (0x46)
 			filters->AddFilter(FREESAT_EIT_PID, 0x00, 0x00);
 			break;
 		case DATA_FORMAT_SKY_AU:

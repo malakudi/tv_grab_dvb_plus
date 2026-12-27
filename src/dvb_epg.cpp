@@ -68,7 +68,7 @@ typedef struct chninfo {
 } chninfo_t;
 
 static struct chninfo *channels;
-static sChannel * fullChannels;
+static DvbChannel * fullChannels;
 
 enum CR {
 	LANGUAGE, VIDEO, AUDIO, SUBTITLES
@@ -860,7 +860,7 @@ void readEventTables(int format, cFilter* filters)
  * Write Channel Info to xmltv file
  */
 void writeChannels(int format) {
-	sChannel* c;
+	DvbChannel* c;
 	const char *xmltvid;
 
 	for (c = fullChannels; c != NULL; c = c->next) {

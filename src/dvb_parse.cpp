@@ -23,7 +23,7 @@
 
 char *compactspace(char *s);
 
-void parseSDT(u_char* data, int len, sChannel** sdtChannels)
+void parseSDT(u_char* data, int len, DvbChannel** sdtChannels)
 {
     SI::SDT sdt(data, false);
     if (!sdt.CheckCRCAndParse())
@@ -32,53 +32,22 @@ void parseSDT(u_char* data, int len, sChannel** sdtChannels)
     SI::SDT::Service SiSdtService;
     for (SI::Loop::Iterator it; sdt.serviceLoop.getNext(SiSdtService, it);) {
 
-        sChannel *C, Key;
-        Key.ChannelId = Key.Sid = SiSdtService.getServiceId();
-        Key.Nid = sdt.getOriginalNetworkId();
-        Key.Tid = sdt.getTransportStreamId();
+        unsigned int sid = SiSdtService.getServiceId();
+        unsigned int nid = sdt.getOriginalNetworkId();
+        unsigned int tid = sdt.getTransportStreamId();
 
-        if (*sdtChannels != NULL)
-        {
-            sChannel *Cn;
-            for(C=*sdtChannels; C != NULL; C = C->next)
-            {
-                if (C->Sid == Key.Sid)
-                    return;
-                if (Key.Sid > C->Sid)
-                {
-                    break;
-                }
-            }
-            Cn = new sChannel();
-            *Cn = Key;
-            if (C != NULL)
-            {
-                Cn->next = C->next;
-                C->next = Cn;
-            }
-            else
-            {
-                Cn->next = C;
-                *sdtChannels = C;
-            }
-            C = Cn;
-        }
-        else
-        {
-            C = *sdtChannels = new sChannel();
-            *C = Key;
-        }
+        // A service is identified by its DVB triplet, not its SID alone.
+        DvbChannel **link = sdtChannels;
+        while (*link && ((*link)->Sid != sid || (*link)->Nid != nid || (*link)->Tid != tid))
+            link = &(*link)->next;
 
-#if 0
-        if (firstSDTChannel == NULL) {
-            firstSDTChannel = C;
-        } else if (firstSDTChannel == C) {
-            if (nChannelUpdates == 0) {
-                EndSDT = true;
-            } else
-                nChannelUpdates = 0;
-        }
-#endif
+        if (*link)
+            continue; // Already known; process the remaining services in this section.
+
+        DvbChannel *C = *link = new DvbChannel();
+        C->ChannelId = C->Sid = sid;
+        C->Nid = nid;
+        C->Tid = tid;
 
         log_message(TRACE, "new channel %d %d %d", C->Nid, C->Tid, C->Sid);
 
@@ -90,33 +59,18 @@ void parseSDT(u_char* data, int len, sChannel** sdtChannels)
                     {
                         SI::ServiceDescriptor * sd = (SI::ServiceDescriptor *) d;
                         log_message(TRACE, "  type 0x%x", sd->getServiceType());
-                        switch (sd->getServiceType()) {
-                            case 0x01:	// digital television service
-                            case 0x02:	// digital radio sound service
-                            case 0x04:	// NVOD reference service
-                            case 0x05:	// NVOD time-shifted service
-                                {
-                                    char NameBuf[1024];
-                                    char ShortNameBuf[1024];
-                                    char ProviderNameBuf[1024];
-                                    //log_message(TRACE, "B %02x %x-%x %x-%x %x-%x",
-                                    //        sd->getServiceType(), Key.Nid, lChannels[10].Nid, Key.Tid, lChannels[10].Tid, Key.Sid, lChannels[10].Sid);
-                                    sd->serviceName.getText(NameBuf, ShortNameBuf, sizeof(NameBuf), sizeof(ShortNameBuf));
-                                    char *pn = compactspace(NameBuf);
-                                    sd->providerName.getText(ProviderNameBuf, sizeof(ProviderNameBuf));
-                                    char *provname = compactspace(ProviderNameBuf);
-                                    log_message(TRACE, "   name %s prov %s", pn, provname);
-                                    if (C) {
-                                        if (C->name == NULL) {
-                                            asprintf(&C->name, "%s", pn);
-                                            asprintf(&C->providername, "%s", provname);
-                                            log_message(DEBUG, "found channel %d %d %d '%s' '%s'", C->Nid, C->Tid, C->Sid, C->name, C->providername);
-                                        }
-                                    }
-                                }
-                                break;
-                            default:
-                                break;
+                        char NameBuf[1024];
+                        char ShortNameBuf[1024];
+                        char ProviderNameBuf[1024];
+                        sd->serviceName.getText(NameBuf, ShortNameBuf, sizeof(NameBuf), sizeof(ShortNameBuf));
+                        char *pn = compactspace(NameBuf);
+                        sd->providerName.getText(ProviderNameBuf, sizeof(ProviderNameBuf));
+                        char *provname = compactspace(ProviderNameBuf);
+                        log_message(TRACE, "   name %s prov %s", pn, provname);
+                        if (C->name == NULL) {
+                            asprintf(&C->name, "%s", pn);
+                            asprintf(&C->providername, "%s", provname);
+                            log_message(DEBUG, "found channel %d %d %d '%s' '%s'", C->Nid, C->Tid, C->Sid, C->name, C->providername);
                         }
                     }
                     break;
@@ -153,6 +107,7 @@ void parseSDT(u_char* data, int len, sChannel** sdtChannels)
                 default:
                     break;
             }
+            delete d;
         }
     }
 }

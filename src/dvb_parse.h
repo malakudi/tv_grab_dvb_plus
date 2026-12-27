@@ -1,10 +1,10 @@
 #ifndef __DVBPARSE_H__
 #define __DVBPARSE_H__
 
-class sChannel
+class DvbChannel
 {
     public:
-        sChannel * next;
+        DvbChannel * next;
         unsigned short int ChannelId;
         unsigned short int Nid;
         unsigned short int Tid;
@@ -18,10 +18,10 @@ class sChannel
         bool IsEpg;
         bool IsNameUpdated;
 
-        sChannel() {
-            memset(this, 0, sizeof(sChannel));
+        DvbChannel() {
+            memset(this, 0, sizeof(DvbChannel));
         }
-        ~sChannel() {
+        ~DvbChannel() {
             if (name)
                 free(name);
             if (shortname)
@@ -31,7 +31,7 @@ class sChannel
         }
 };
 
-void parseSDT(u_char* data, int len, sChannel** channelHead);
+void parseSDT(u_char* data, int len, DvbChannel** channelHead);
 
 
 #endif
