@@ -16,6 +16,8 @@ install-sh
 missing
 stamp-h1
 src/tv_grab_dvb_plus
+src/git-version.h
+src/git-version.h.tmp
 tv_grab_dvb_plus
 
 *.swp

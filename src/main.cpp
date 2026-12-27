@@ -37,6 +37,7 @@
 #include <linux/dvb/frontend.h>
 
 #include "../config.h"
+#include "git-version.h"
 #include "constants.h"
 #include "filter.h"
 #include "dvb_epg.h"
@@ -284,8 +285,7 @@ static int do_options(int arg_count, char **arg_strings) {
 		case 'h':
 		case '?':
 
-//#define VERSION 0.2
-			fprintf(stderr, "tv_grab_dvb_plus v" VERSION "\n");
+			fprintf(stderr, "tv_grab_dvb_plus v" VERSION GIT_VERSION_SUFFIX "\n");
 			usage();
 			break;
 		case 'I':
