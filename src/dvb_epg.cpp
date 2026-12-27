@@ -660,8 +660,8 @@ void writeChannels(int format) {
 			if (xmltvid != NULL) {
 				printf("<channel id=\"%s\">\n", xmltvid);
 				printf("\t<!-- number>%d</number -->\n", c->ChannelId);
-				printf("\t<!-- provider>%s</provider -->\n", c->providername);
-				printf("\t<display-name>%s</display-name>\n", c->name);
+				printf("\t<!-- provider>%s</provider -->\n", convert_text(c->providername));
+				printf("\t<display-name>%s</display-name>\n", convert_text(c->name));
 				printf("</channel>\n");
 			}
 		}
