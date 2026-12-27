@@ -28,6 +28,8 @@
 #include <sys/types.h>
 #include <sys/time.h>
 #include <sys/errno.h>
+#include <string>
+#include <vector>
 
 #include "libsi/util.h"
 #include "sitables.h"
@@ -124,50 +126,110 @@ static void parseEventDescription(void *data, enum ER round) {
 }
 
 /*
- * Parse 0x4E Extended Event Descriptor
+ * Collect 0x4E Extended Event Descriptors by language and descriptor number.
+ * Each event has its own collection, regardless of descriptor transmission order.
  */
-static void parseLongEventDescription(void *data) {
-	assert(GetDescriptorTag(data) == 0x4E);
-	struct descr_extended_event *levt = CastExtendedEventDescriptor(data);
+struct ExtendedEventLanguage {
+	u_char language[3];
+	const descr_extended_event *parts[16];
+};
+
+/*
+ * Check the item pairs and text length before using any descriptor data.
+ */
+static bool validLongEventDescription(const descr_extended_event *levt) {
+	if (levt->descriptor_length < 6 ||
+			levt->descriptor_number > levt->last_descriptor_number)
+		return false;
+
+	const u_char *p = levt->data;
+	const u_char *end = (const u_char *) levt + DESCR_GEN_LEN + levt->descriptor_length;
+	if (levt->length_of_items >= end - p)
+		return false;
+
+	const u_char *items_end = p + levt->length_of_items;
+	while (p < items_end) {
+		// Each item consists of two length-prefixed DVB strings.
+		for (int i = 0; i < 2; i++) {
+			if (p == items_end)
+				return false;
+			int len = *p++;
+			if (len > items_end - p)
+				return false;
+			p += len;
+		}
+	}
+
+	return *p <= end - p - 1;
+}
+
+static void collectLongEventDescription(const descr_extended_event *levt,
+		std::vector<ExtendedEventLanguage> &languages) {
+	if (!validLongEventDescription(levt)) {
+		log_message(WARNING, "invalid extended event descriptor");
+		return;
+	}
+
+	const u_char *language = &levt->lang_code1;
+	size_t i;
+	for (i = 0; i < languages.size(); i++) {
+		if (memcmp(languages[i].language, language, 3) == 0)
+			break;
+	}
+	if (i == languages.size()) {
+		ExtendedEventLanguage group = {};
+		memcpy(group.language, language, 3);
+		languages.push_back(group);
+	}
+
+	// Keep the first valid descriptor for a given language and number.
+	if (!languages[i].parts[levt->descriptor_number])
+		languages[i].parts[levt->descriptor_number] = levt;
+}
+
+/*
+ * Decode an already validated descriptor without opening or closing XML tags.
+ */
+static void parseLongEventDescription(const descr_extended_event *levt,
+		std::string &description) {
 	char dsc[256];
-	bool non_empty = (levt->descriptor_number || levt->last_descriptor_number
-			|| levt->length_of_items || levt->data[0]);
-
-	if (non_empty && levt->descriptor_number == 0)
-		printf("\t<desc lang=\"%s\">", lookup_language(&levt->lang_code1));
-
-	u_char *p = (u_char *) &levt->data;
-	u_char *data_end = (u_char *) (CastExtendedEventDescriptor(data)
-			+ DESCR_GEN_LEN + GetDescriptorLength(data));
-	while (p < (u_char *) levt->data + levt->length_of_items) {
-		struct item_extended_event *name = (struct item_extended_event *) p;
-		int name_len = name->item_description_length;
-		assert(p + ITEM_EXTENDED_EVENT_LEN + name_len < data_end);
-		memcpy(dsc, (char *) &name->data, name_len);
+	const u_char *p = levt->data;
+	const u_char *items_end = p + levt->length_of_items;
+	while (p < items_end) {
+		int name_len = *p++;
+		memcpy(dsc, p, name_len);
 		dsc[name_len] = '\0';
-		printf("%s: ", convert_text(dsc));
+		description += convert_text(dsc);
+		description += ": ";
+		p += name_len;
 
-		p += ITEM_EXTENDED_EVENT_LEN + name_len;
-
-		struct item_extended_event *value = (struct item_extended_event *) p;
-		int value_len = value->item_description_length;
-		assert(p + ITEM_EXTENDED_EVENT_LEN + value_len < data_end);
-		memcpy(dsc, (char *) &value->data, value_len);
+		int value_len = *p++;
+		memcpy(dsc, p, value_len);
 		dsc[value_len] = '\0';
-		printf("%s; ", convert_text(dsc));
-
-		p += ITEM_EXTENDED_EVENT_LEN + value_len;
+		description += convert_text(dsc);
+		description += "; ";
+		p += value_len;
 	}
-	struct item_extended_event *text = (struct item_extended_event *) p;
-	int len = text->item_description_length;
-	if (non_empty && len) {
-		memcpy(dsc, (char *) &text->data, len);
+	int len = *p++;
+	if (len) {
+		memcpy(dsc, p, len);
 		dsc[len] = '\0';
-		printf("%s", convert_text(dsc));
+		description += convert_text(dsc);
 	}
-	//printf("/%d/%d/%s", levt->descriptor_number, levt->last_descriptor_number, convert_text(dsc));
-	if (non_empty && levt->descriptor_number == levt->last_descriptor_number)
-		printf("</desc>\n");
+}
+
+static void writeLongEventDescriptions(const std::vector<ExtendedEventLanguage> &languages) {
+	for (size_t i = 0; i < languages.size(); i++) {
+		std::string description;
+		for (int j = 0; j < 16; j++) {
+			if (languages[i].parts[j])
+				parseLongEventDescription(languages[i].parts[j], description);
+		}
+		// Even incomplete descriptor sequences must produce well-formed XML.
+		if (!description.empty())
+			printf("\t<desc lang=\"%s\">%s</desc>\n",
+					lookup_language(languages[i].language), description.c_str());
+	}
 }
 
 /*
@@ -337,9 +399,12 @@ static void parseDescription(u_char *data, size_t len) {
 
 	for (round = 0; round < 8; round++) {
 		int seen = 0; // no title/language/video/audio/subtitles seen in this round
+		std::vector<ExtendedEventLanguage> extended_events;
 		u_char *p;
-		for (p = data; p < (u_char *) (data + len); p += DESCR_GEN_LEN
+		for (p = data; data + len - p >= DESCR_GEN_LEN; p += DESCR_GEN_LEN
 				+ GetDescriptorLength(p)) {
+			if (DESCR_GEN_LEN + GetDescriptorLength(p) > (size_t) (data + len - p))
+				break;
 			struct descr_gen *desc = (struct descr_gen *) p;
 			switch (GetDescriptorTag(desc)) {
 				case 0:
@@ -356,7 +421,7 @@ static void parseDescription(u_char *data, size_t len) {
 					break;
 				case 0x4E: //long evt descriptor [desc]
 					if (round == 2)
-						parseLongEventDescription(desc);
+						collectLongEventDescription(CastExtendedEventDescriptor(desc), extended_events);
 					break;
 				case 0x50: //component desc [language] [video] [audio] [subtitles]
 					if (round == 4)
@@ -405,6 +470,8 @@ static void parseDescription(u_char *data, size_t len) {
 					}
 			}
 		}
+		if (round == 2)
+			writeLongEventDescriptions(extended_events);
 	}
 }
 
