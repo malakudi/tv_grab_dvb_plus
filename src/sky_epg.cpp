@@ -1026,7 +1026,7 @@ void cTaskLoadepg::CreateXmlChannels() {
 						"CreateXmlChannels: channel not found Sid=%d", C->Sid);
 			} else {
 				printf(
-						"<channel id=\"%s\" <!-- number=\"%d\" type=\"0x%x\" flags=\"0x%x\" bouquet=\"%d\" region=\"%x\" sid=\"%d\" -->>\n",
+						"<channel id=\"%s\">\n <!-- number=\"%d\" type=\"0x%x\" flags=\"0x%x\" bouquet=\"%d\" region=\"%x\" sid=\"%d\" -->\n",
 						channelid, C->SkyNumber, C->ChannelType, C->Flags, C->BouquetID,
 						C->RegionMask, C->Sid);
 				printf("\t<display-name>%s</display-name>\n", xmlify(ServiceName));
