@@ -456,9 +456,9 @@ static void parseEIT(u_char *data, size_t len) {
 
 	len -= 4; //remove CRC
 
-	// For each event listing
 	for (p = (u_char *) (&e->data); p < (u_char *) (data + len); p
 			+= EIT_EVENT_LEN + GetEITDescriptorsLoopLength(p)) {
+		int skip_current_event = 0;
 		struct eit_event *evt = (struct eit_event *) p;
 		struct chninfo *c;
 		// find existing information?
@@ -467,16 +467,18 @@ static void parseEIT(u_char *data, size_t len) {
 			if (c->sid == HILO(e->service_id)
 					&& (c->eid == HILO(evt->event_id))) {
 				if (c->ver <= e->version_number) // seen it before or its older FIXME: wrap-around to 0
-					return;
+					skip_current_event = 1;
 				else {
 					c->ver = e->version_number; // update outputted version
 					update_count++;
 					if (ignore_updates)
-						return;
+						skip_current_event = 1;
 					break;
 				}
 			}
 		}
+
+		if (skip_current_event) continue;
 
 		// its a new program
 		if (c == NULL) {
@@ -498,7 +500,7 @@ static void parseEIT(u_char *data, size_t len) {
 
 		// No program info at end! Just skip it
 		if (GetEITDescriptorsLoopLength(evt) == 0)
-			return;
+			continue;
 
 		parseMJD(HILO(evt->mjd), &dvb_time);
 
@@ -519,12 +521,12 @@ static void parseEIT(u_char *data, size_t len) {
 						stop_time) > 14 * 24 * 60 * 60)) {
 			invalid_date_count++;
 			if (ignore_bad_dates)
-				return;
+				continue;
 		}
 		// a program must have a title that isn't empty
 		if (!validateDescription((u_char *) (&evt->data),
 					GetEITDescriptorsLoopLength(evt))) {
-			return;
+			continue;
 		}
 
 		programme_count++;
