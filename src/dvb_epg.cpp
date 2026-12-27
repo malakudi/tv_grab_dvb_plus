@@ -625,6 +625,61 @@ static void parseEIT(u_char *data, size_t len) {
 }
 
 /*
+ * Read up to count bytes, retrying interrupted reads and stopping at EOF.
+ */
+static ssize_t readFully(int fd, u_char *buf, size_t count) {
+	size_t done = 0;
+	while (done < count) {
+		ssize_t r = read(fd, buf + done, count - done);
+		if (r < 0) {
+			if (errno == EINTR)
+				continue;
+			return -1;
+		}
+		if (r == 0)
+			break;
+		done += r;
+	}
+	return done;
+}
+
+/*
+ * Files and pipes contain a byte stream of concatenated DVB sections.
+ * Read the three-byte header first, then exactly the declared payload.
+ */
+static int readSection(int fd, u_char *buf, size_t capacity) {
+	const size_t header_len = sizeof(struct si_tab);
+	ssize_t r = readFully(fd, buf, header_len);
+	if (r == 0)
+		return 0; // Clean end of input.
+	if (r < 0) {
+		log_message(ERROR, "section header read error: %s", strerror(errno));
+		return -1;
+	}
+	if ((size_t) r != header_len) {
+		log_message(ERROR, "truncated section header at end of input");
+		return -1;
+	}
+
+	size_t payload_len = GetSectionLength(buf);
+	if (payload_len > capacity - header_len) {
+		log_message(ERROR, "section length %zu exceeds input buffer", payload_len);
+		return -1;
+	}
+
+	r = readFully(fd, buf + header_len, payload_len);
+	if (r < 0) {
+		log_message(ERROR, "section payload read error: %s", strerror(errno));
+		return -1;
+	}
+	if ((size_t) r != payload_len) {
+		log_message(ERROR, "truncated section payload at end of input");
+		return -1;
+	}
+	return header_len + payload_len;
+}
+
+/*
  * Read EIT segments from DVB-demuxer
  */
 void readEventTables(int format, cFilter* filters)
@@ -678,19 +733,27 @@ void readEventTables(int format, cFilter* filters)
 		}
 		else
 		{
-			r = read(STDIN_FILENO, buf, sizeof(buf));
-			if (r < 0) {
-				log_message(DEBUG, "did not read any more");
+			r = readSection(STDIN_FILENO, buf, sizeof(buf));
+			if (r <= 0)
 				break;
-			}
 		}
+		// No section was returned by the demuxer.
+		if (r <= 0)
+			continue;
 		packet_count++;
+		// File input contains EIT sections, not raw transport stream packets.
+		if (!filters && (GetTableId(buf) < 0x4e || GetTableId(buf) > 0x6f))
+			continue;
+		if (!filters && (size_t) r < EIT_LEN + 4) {
+			log_message(ERROR, "EIT section too short");
+			continue;
+		}
 		struct si_tab *tab = (struct si_tab *) buf;
 		if (GetTableId(tab) == 0) {
 			continue;
 		}
 		l = sizeof(struct si_tab) + GetSectionLength(tab);
-		log_message(TRACE, "tableid %d len %d totallen %d.", GetTableId(tab), l, r);
+		log_message(TRACE, "tableid %d len %zu totallen %d.", GetTableId(tab), l, r);
 		if (!SI::CRC32::isValid((const char *) buf, r)) {
 			log_message(ERROR, "data or length is wrong for pid %d (0x%x) tableid %d (0x%x), len %d. skipping packet.",pid, pid, GetTableId(tab), GetTableId(tab), r);
 			crcerr_count++;

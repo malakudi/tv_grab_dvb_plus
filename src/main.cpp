@@ -31,6 +31,7 @@
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <limits.h>
 
 #include <linux/dvb/dmx.h>
 #include <linux/dvb/frontend.h>
@@ -75,7 +76,7 @@ bool use_shortxmlids = false;
 bool use_chanidents = false;
 bool print_stats = false;
 
-char demux[32] = "/dev/dvb/adapter0/demux0";
+char demux[PATH_MAX] = "/dev/dvb/adapter0/demux0";
 char conf[1024] = "/usr/share/xmltv/tv_grab_dvb_plus";
 
 const char * defaultxmltvidformat = "%s.dvb.guide";
@@ -291,7 +292,10 @@ static int do_options(int arg_count, char **arg_strings) {
 			ignore_bad_dates = false;
 			break;
 		case 'i':
-			sprintf(demux, "%s", optarg);
+			if (snprintf(demux, sizeof(demux), "%s", optarg) >= (int) sizeof(demux)) {
+				log_message(ERROR, "input path is too long");
+				usage();
+			}
 			break;
 		case 'k':
 			capabilities();
@@ -425,21 +429,19 @@ static int openInput(int format) {
 	int fd_epg;
 	struct stat stat_buf;
 
-	if (!strcmp(demux, "-"))
-		return 0; // Read from STDIN, which is open al
+	if (!strcmp(demux, "-")) {
+		timeout = 0;
+		return 0; // Read from STDIN, which is already open.
+	}
 
-	if ((fd_epg = open(demux, O_RDWR)) < 0) {
+	if (stat(demux, &stat_buf) < 0 ||
+			(fd_epg = open(demux, S_ISCHR(stat_buf.st_mode) ? O_RDWR : O_RDONLY)) < 0) {
 		perror("fd_epg DEVICE: ");
 		return -1;
 	}
 
-	if (fstat(fd_epg, &stat_buf) < 0) {
-		close(fd_epg);
-		perror("fd_epg DEVICE: ");
-		return -1;
-	}
-	close(fd_epg);
 	if (S_ISCHR(stat_buf.st_mode)) {
+		close(fd_epg);
 		filters = new cFilter(demux);
 		switch (format) {
 		case DATA_FORMAT_DVB:
@@ -500,7 +502,15 @@ static int openInput(int format) {
 		signal(SIGALRM, finish_up);
 		alarm(timeout);
 	} else {
-		// disable alarm timeout for normal files
+		// Read concatenated sections from a file or pipe via STDIN.
+		if (fd_epg != STDIN_FILENO) {
+			if (dup2(fd_epg, STDIN_FILENO) < 0) {
+				perror("dup2 input");
+				close(fd_epg);
+				return -1;
+			}
+			close(fd_epg);
+		}
 		timeout = 0;
 	}
 
