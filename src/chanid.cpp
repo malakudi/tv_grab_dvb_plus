@@ -28,14 +28,20 @@
 #include <stdio.h>
 #include <stdbool.h>
 #include <ctype.h>
+#include <locale.h>
+#include <wchar.h>
+#include <wctype.h>
+#include <string>
 
 #include "constants.h"
+#include "chanid.h"
 #include "lookup.h"
 #include "log.h"
 
 extern bool use_chanidents;
 extern bool use_shortxmlids;
 extern char * xmltvidformat;
+extern bool custom_xmltvidformat;
 
 struct str_lookup_table *channelid_table;
 
@@ -78,6 +84,139 @@ const char *dvbxmltvid(int chanid, int tsid) {
 	else
 		asprintf(&id, "%d.%d.dvb.guide", chanid, tsid);
 	return id;
+}
+
+// A loaded channel-id mapping retains precedence over a custom format.
+bool useDvbXmltvFormat() {
+	return custom_xmltvidformat && !(use_chanidents && channelid_table);
+}
+
+// DVB has no generally available logical channel or region number.
+bool validDvbXmltvFormat() {
+	if (!xmltvidformat || !*xmltvidformat) {
+		log_message(ERROR, "empty DVB XMLTV ID format");
+		return false;
+	}
+	for (const char *p = xmltvidformat; *p; ++p) {
+		if (*p != '%')
+			continue;
+		++p;
+		while (*p == '.' || (*p == '-' && p[1] == '.'))
+			p += (*p == '-') ? 2 : 1;
+		if (!*p || !strchr("%sitonNxXpP", *p)) {
+			log_message(ERROR, "unsupported DVB XMLTV ID format specifier: %s", p);
+			return false;
+		}
+	}
+	return true;
+}
+
+// Convert UTF-8 case without changing the process-wide locale.
+static std::string lowercaseName(const char *name, bool alnum_only) {
+	locale_t utf8 = newlocale(LC_CTYPE_MASK, "C.UTF-8", (locale_t)0);
+	std::string result;
+	if (!utf8) {
+		// ASCII fallback if the UTF-8 locale is unavailable.
+		for (const unsigned char *p = (const unsigned char *)name; *p; ++p)
+			if (*p >= 0x80 || !alnum_only || isalnum(*p))
+				result += (char)(*p >= 0x80 ? *p : tolower(*p));
+		return result;
+	}
+	locale_t previous = uselocale(utf8);
+	mbstate_t in_state = {}, out_state = {};
+	size_t remaining = strlen(name);
+	while (remaining) {
+		wchar_t wc;
+		size_t n = mbrtowc(&wc, name, remaining, &in_state);
+		if (n == (size_t)-1 || n == (size_t)-2 || n == 0)
+			break;
+		if (!alnum_only || iswalnum(wc)) {
+			char bytes[16];
+			size_t written = wcrtomb(bytes, towlower(wc), &out_state);
+			if (written != (size_t)-1)
+				result.append(bytes, written);
+		}
+		name += n;
+		remaining -= n;
+	}
+	uselocale(previous);
+	freelocale(utf8);
+	return result;
+}
+
+/*
+ * Format a DVB XMLTV ID without XML escaping.
+ * Missing required metadata produces an empty result, for numeric fallback.
+ * A dot modifier makes the field optional, as in the Sky formatter.
+ */
+std::string formatDvbXmltvId(unsigned int sid, unsigned int tsid, unsigned int onid,
+		const char *name, const char *shortname, const char *provider) {
+	std::string result;
+	for (const char *p = xmltvidformat; *p; ++p) {
+		if (*p != '%') {
+			result += *p;
+			continue;
+		}
+		++p;
+		bool prefix = false, postfix = false;
+		while (*p == '.' || (*p == '-' && p[1] == '.')) {
+			if (*p == '.') {
+				prefix = true;
+				++p;
+			} else {
+				postfix = true;
+				p += 2;
+			}
+		}
+		char number[16];
+		const char *value = NULL;
+		std::string field;
+		switch (*p) {
+			case '%': result += '%'; continue;
+			case 's': case 'i': snprintf(number, sizeof(number), "%u", sid); value = number; break;
+			case 't': snprintf(number, sizeof(number), "%u", tsid); value = number; break;
+			case 'o': snprintf(number, sizeof(number), "%u", onid); value = number; break;
+			case 'n': case 'N': value = name; break;
+			case 'x': case 'X': value = shortname; break;
+			case 'p': case 'P': value = provider; break;
+			default: return "";
+		}
+		if (value && *value) {
+			if (*p == 'N' || *p == 'X' || *p == 'P')
+				field = lowercaseName(value, *p == 'N');
+			else
+				field = value;
+		}
+		if (field.empty()) {
+			if (prefix || postfix)
+				continue;
+			return "";
+		}
+		if (prefix) result += '.';
+		result += field;
+		if (postfix) result += '.';
+	}
+	return result;
+}
+
+// Escape attribute values without the fixed-size XML text buffer.
+std::string escapeXmltvId(const std::string &id) {
+	std::string escaped;
+	for (size_t i = 0; i < id.size(); ++i) {
+		unsigned char c = id[i];
+		switch (c) {
+			case '&': escaped += "&amp;"; break;
+			case '<': escaped += "&lt;"; break;
+			case '>': escaped += "&gt;"; break;
+			case '"': escaped += "&quot;"; break;
+			case '\'': escaped += "&apos;"; break;
+			case '\t': escaped += "&#9;"; break;
+			case '\n': escaped += "&#10;"; break;
+			case '\r': escaped += "&#13;"; break;
+			default: if (c >= 0x20 && c != 0x7f) escaped += (char)c; break;
+		}
+	}
+	return escaped;
 }
 
 /*

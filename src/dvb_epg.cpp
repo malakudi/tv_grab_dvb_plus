@@ -30,10 +30,14 @@
 #include <sys/errno.h>
 #include <string>
 #include <vector>
+#include <map>
+#include <set>
 
 #include "libsi/util.h"
 #include "sitables.h"
 #include "dvb_epg.h"
+#include "freesat_epg.h"
+#include "constants.h"
 #include "dvb_info.h"
 #include "dvb_text.h"
 #include "dvb_parse.h"
@@ -69,6 +73,20 @@ typedef struct chninfo {
 
 static struct chninfo *channels;
 static DvbChannel * fullChannels;
+
+// SDT and EIT can arrive in either order. Only custom IDs need deferred output.
+struct PendingProgramme {
+	uint64_t key;
+	time_t start, stop;
+	std::vector<u_char> descriptors;
+};
+
+static std::vector<PendingProgramme> pendingProgrammes;
+static std::map<uint64_t, std::string> customChannelIds;
+
+static uint64_t serviceKey(unsigned int onid, unsigned int tsid, unsigned int sid) {
+	return ((uint64_t)onid << 32) | ((uint64_t)tsid << 16) | sid;
+}
 
 enum CR {
 	LANGUAGE, VIDEO, AUDIO, SUBTITLES
@@ -577,6 +595,20 @@ static bool reportTDT(const u_char *data, size_t len) {
 	return true;
 }
 
+static void writeProgramme(const char *xmltvid, time_t start_time,
+		time_t stop_time, u_char *data, size_t len) {
+	char date_strbuf[256];
+	printf("<programme channel=\"%s\" ", xmltvid);
+	strftime(date_strbuf, sizeof(date_strbuf),
+			"start=\"%Y%m%d%H%M%S %z\"", localtime(&start_time));
+	printf("%s ", date_strbuf);
+	strftime(date_strbuf, sizeof(date_strbuf),
+			"stop=\"%Y%m%d%H%M%S %z\"", localtime(&stop_time));
+	printf("%s>\n ", date_strbuf);
+	parseDescription(data, len);
+	printf("</programme>\n");
+}
+
 /*
  * Parse Event Information Table
  */
@@ -588,8 +620,6 @@ static void parseEIT(u_char *data, size_t len) {
 	struct eit *e = (struct eit *) data;
 	u_char *p;
 	struct tm dvb_time;
-	const char *xmltvid;
-	char date_strbuf[256];
 
 	len -= 4; //remove CRC
 
@@ -671,23 +701,18 @@ static void parseEIT(u_char *data, size_t len) {
 		programme_count++;
 
 		if ((start_time >= start_of_period) && (start_time < end_of_period)) {
-			xmltvid = dvbxmltvid(GetServiceId(e),GetTSId(e));
-			if (xmltvid != NULL) {
-				printf("<programme channel=\"%s\" ", xmltvid);
-				strftime(date_strbuf, sizeof(date_strbuf),
-						"start=\"%Y%m%d%H%M%S %z\"", localtime(&start_time));
-				printf("%s ", date_strbuf);
-				strftime(date_strbuf, sizeof(date_strbuf),
-						"stop=\"%Y%m%d%H%M%S %z\"", localtime(&stop_time));
-				printf("%s>\n ", date_strbuf);
-
-				//printf("\t<EventID>%i</EventID>\n", HILO(evt->event_id));
-				//printf("\t<RunningStatus>%i</RunningStatus>\n", evt->running_status);
-				//1 Airing, 2 Starts in a few seconds, 3 Pausing, 4 About to air
-
-				parseDescription((u_char *) (&evt->data),
-						GetEITDescriptorsLoopLength(evt));
-				printf("</programme>\n");
+			u_char *descriptors = (u_char *) &evt->data;
+			if (useDvbXmltvFormat()) {
+				PendingProgramme pending;
+				pending.key = serviceKey(HILO(e->original_network_id), GetTSId(e), GetServiceId(e));
+				pending.start = start_time;
+				pending.stop = stop_time;
+				pending.descriptors.assign(descriptors, descriptors + descriptors_len);
+				pendingProgrammes.push_back(pending);
+			} else {
+				const char *xmltvid = dvbxmltvid(GetServiceId(e), GetTSId(e));
+				if (xmltvid != NULL)
+					writeProgramme(xmltvid, start_time, stop_time, descriptors, descriptors_len);
 			}
 		}
 	}
@@ -761,6 +786,7 @@ void readEventTables(int format, cFilter* filters)
 	float ratio;
 	int64_t lastReadTime = 0;
 	bool tdt_reported = false;
+	const int eit_pid = format == DATA_FORMAT_FREESAT ? FREESAT_EIT_PID : dvb_eit_pid;
 
 	if (filters)
 	{
@@ -770,7 +796,7 @@ void readEventTables(int format, cFilter* filters)
 	}
 
 	while (1) {
-		int pid = dvb_eit_pid;
+		int pid = eit_pid;
 		if (filters)
 		{
 			if ((getTime() - finishTime) >= 0) {
@@ -815,9 +841,13 @@ void readEventTables(int format, cFilter* filters)
 			log_message(WARNING, "section header too short");
 			continue;
 		}
-		// File input contains EIT sections, not raw transport stream packets.
-		if (!filters && (GetTableId(buf) < 0x4e || GetTableId(buf) > 0x6f))
-			continue;
+		// File input contains raw sections. Infer the PID from EIT/SDT table IDs.
+		if (!filters) {
+			if (GetTableId(buf) == 0x42 || GetTableId(buf) == 0x46)
+				pid = DVB_SDT_PID;
+			else if (GetTableId(buf) < 0x4e || GetTableId(buf) > 0x6f)
+				continue;
+		}
 		struct si_tab *tab = (struct si_tab *) buf;
 		if (GetTableId(tab) == 0) {
 			continue;
@@ -836,12 +866,13 @@ void readEventTables(int format, cFilter* filters)
 			log_message(ERROR, "data or length is wrong for pid %d (0x%x) tableid %d (0x%x), len %d. skipping packet.",pid, pid, GetTableId(tab), GetTableId(tab), r);
 			crcerr_count++;
 		} else {
-			if (pid == dvb_eit_pid) parseEIT(buf, l);
-			if (pid == DVB_SDT_PID) {
+			if (pid == DVB_SDT_PID && (GetTableId(tab) == 0x42 || GetTableId(tab) == 0x46)) {
 				if (l >= SDT_LEN + 4)
 					parseSDT(buf, l, &fullChannels);
 				else
 					log_message(WARNING, "SDT section too short");
+			} else if (pid == eit_pid) {
+				parseEIT(buf, l);
 			}
 		}
 		log_message(
@@ -856,17 +887,72 @@ void readEventTables(int format, cFilter* filters)
 	log_message(DEBUG, "freesat huffman average expansion ratio: %f", ratio);
 }
 
+// Resolve a single ID for each service triplet, for both channels and events.
+static void resolveCustomChannelIds() {
+	std::map<uint64_t, DvbChannel *> services;
+	for (DvbChannel *c = fullChannels; c != NULL; c = c->next)
+		services[serviceKey(c->Nid, c->Tid, c->Sid)] = c;
+	for (size_t i = 0; i < pendingProgrammes.size(); ++i)
+		services.insert(std::make_pair(pendingProgrammes[i].key, (DvbChannel *)NULL));
+
+	std::map<std::string, unsigned int> counts;
+	std::set<std::string> used;
+	for (std::map<uint64_t, DvbChannel *>::const_iterator it = services.begin();
+			it != services.end(); ++it) {
+		uint64_t key = it->first;
+		unsigned int sid = key & 0xffff, tsid = (key >> 16) & 0xffff, onid = key >> 32;
+		DvbChannel *c = it->second;
+		std::string id = escapeXmltvId(formatDvbXmltvId(sid, tsid, onid,
+				c ? c->name : NULL, c ? c->shortname : NULL, c ? c->providername : NULL));
+		if (id.empty()) {
+			char fallback[64];
+			snprintf(fallback, sizeof(fallback), "%u.%u.dvb.guide", sid, tsid);
+			id = fallback;
+			log_message(WARNING, "missing XMLTV ID metadata for service %u.%u.%u; using %s",
+					sid, tsid, onid, fallback);
+		}
+		customChannelIds[key] = id;
+		++counts[id];
+		used.insert(id);
+	}
+
+	// Disambiguate collisions, reserving all original IDs first.
+	for (std::map<uint64_t, std::string>::iterator it = customChannelIds.begin();
+			it != customChannelIds.end(); ++it) {
+		if (counts[it->second] <= 1)
+			continue;
+		uint64_t key = it->first;
+		char suffix[64];
+		snprintf(suffix, sizeof(suffix), ".%u.%u.%u", (unsigned int)(key & 0xffff),
+				(unsigned int)((key >> 16) & 0xffff), (unsigned int)(key >> 32));
+		std::string base = it->second + suffix;
+		std::string id = base;
+		for (unsigned int n = 1; used.count(id); ++n) {
+			char extra[32];
+			snprintf(extra, sizeof(extra), ".%u", n);
+			id = base + extra;
+		}
+		log_message(WARNING, "duplicate XMLTV ID %s; using %s", it->second.c_str(), id.c_str());
+		used.insert(id);
+		it->second = id;
+	}
+}
+
 /*
  * Write Channel Info to xmltv file
  */
 void writeChannels(int format) {
 	DvbChannel* c;
 	const char *xmltvid;
+	bool custom = useDvbXmltvFormat();
+	if (custom)
+		resolveCustomChannelIds();
 
 	for (c = fullChannels; c != NULL; c = c->next) {
 		//if (c->IsEpg)
 		{
-			xmltvid = dvbxmltvid(c->Sid,c->Tid);
+			xmltvid = custom ? customChannelIds[serviceKey(c->Nid, c->Tid, c->Sid)].c_str()
+					: dvbxmltvid(c->Sid,c->Tid);
 			if (xmltvid != NULL) {
 				printf("<channel id=\"%s\">\n", xmltvid);
 				printf("\t<!-- number>%d</number -->\n", c->ChannelId);
@@ -875,6 +961,15 @@ void writeChannels(int format) {
 				printf("</channel>\n");
 			}
 		}
+	}
+	if (custom) {
+		for (size_t i = 0; i < pendingProgrammes.size(); ++i) {
+			PendingProgramme &p = pendingProgrammes[i];
+			writeProgramme(customChannelIds[p.key].c_str(), p.start, p.stop,
+					p.descriptors.empty() ? NULL : &p.descriptors[0], p.descriptors.size());
+		}
+		pendingProgrammes.clear();
+		customChannelIds.clear();
 	}
 }
 // vim: foldmethod=marker ts=4 sw=4

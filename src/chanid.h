@@ -20,10 +20,17 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <string>
+
 #define CHANIDENTS    "channel_ids"
 
 extern int load_channel_table(char *chanidfile);
 extern const char *dvbxmltvid(int chanid, int tsid);
+extern bool useDvbXmltvFormat();
+extern bool validDvbXmltvFormat();
+extern std::string formatDvbXmltvId(unsigned int sid, unsigned int tsid, unsigned int onid,
+        const char *name, const char *shortname, const char *provider);
+extern std::string escapeXmltvId(const std::string &id);
 extern const char *formattedxmltvid(
 		int skynumber, 
 		int channelid, 

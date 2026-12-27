@@ -84,6 +84,7 @@ const char * defaultxmltvidformat = "%s.dvb.guide";
 const char * defaultfreesatxmltvidformat = "%s.dvb.guide";
 const char * defaultskyxmltvidformat = "%s.%p.dvb.guide";
 char * xmltvidformat = NULL;
+bool custom_xmltvidformat = false;
 char * bouquet_filter = NULL;
 bool show_bouquets = false;
 
@@ -121,14 +122,16 @@ static void usage() {
 				"\t-x (--short-xml)          output short xml ids (default false)\n"
 				"\t-X (--xmltvidformat)      specify xmltvid format as format string, specifiers:\n"
 				"\t                            %%s - sid\n"
-				"\t                            %%c - channel number\n"
+				"\t                            %%t - transport stream ID (DVB/Freesat)\n"
+				"\t                            %%o - original network ID (DVB/Freesat)\n"
+				"\t                            %%c - channel number (Sky only)\n"
 				"\t                            %%i - channel id\n"
 				"\t                            %%n - channel name\n"
-				"\t                            %%r - region id\n"
-				"\t                            %%R - region id, omit if 0\n"
+				"\t                            %%r - region id (Sky only)\n"
+				"\t                            %%R - region id, omit if 0 (Sky only)\n"
 				"\t                            %%x - short channel name (if exists)\n"
 				"\t                            %%p - provider name\n"
-				"\t                            %%N - lowercase channel name\n"
+				"\t                            %%N - lowercase alphanumeric channel name\n"
 				"\t                            %%X - lowercase short channel name\n"
 				"\t                            %%P - lowercase provider name\n"
 				"\t                            optional . modifier, e.g. %%.r or %%-.r adds . before or after parameter\n"
@@ -355,7 +358,9 @@ static int do_options(int arg_count, char **arg_strings) {
 			use_shortxmlids = true;
 			break;
 		case 'X':
-			asprintf(&xmltvidformat, "%s", optarg);
+			free(xmltvidformat);
+			xmltvidformat = strdup(optarg);
+			custom_xmltvidformat = true;
 			break;
 		case 0:
 		default:
@@ -566,6 +571,10 @@ int main(int argc, char **argv) {
 			log_message(WARNING, "error loading %s, continuing", chanidfile);
 		}
 	}
+
+	if ((format == DATA_FORMAT_DVB || format == DATA_FORMAT_FREESAT)
+			&& useDvbXmltvFormat() && !validDvbXmltvFormat())
+		return 1;
 
 	if (frequency > 0)
 	{
