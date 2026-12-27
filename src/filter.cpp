@@ -73,7 +73,7 @@ void cFilter::StartFilter(int FilterId)
     dmx_sct_filter_params sctFilterParams;
     memset(&sctFilterParams, 0, sizeof(sctFilterParams));
     sctFilterParams.pid = Filters[FilterId].Pid;
-    sctFilterParams.timeout = TIMEOUT_FILTER;
+    sctFilterParams.timeout = (Filters[FilterId].Pid == 0x14) ? 0 : TIMEOUT_FILTER;
     sctFilterParams.flags = DMX_IMMEDIATE_START;
     sctFilterParams.filter.filter[0] = Filters[FilterId].Tid;
     sctFilterParams.filter.mask[0] = Filters[FilterId].Mask;
