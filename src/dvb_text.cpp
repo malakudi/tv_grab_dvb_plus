@@ -186,10 +186,38 @@ char *xmlify(const char *s) {
 			*r++ = 't';
 			*r++ = ';';
 			break;
+		case 0x000D:
+			break;
+		case 0x0013:
+			*r++ = '-';
+			break;
+		case 0x0018:
+		case 0x0019:
+			*r++ = '&';
+			*r++ = 'a';
+			*r++ = 'p';
+			*r++ = 'o';
+			*r++ = 's';
+			*r++ = ';';
+			break;
+		case 0x001C:
+		case 0x001D:
+			*r++ = '&';
+			*r++ = 'q';
+			*r++ = 'u';
+			*r++ = 'o';
+			*r++ = 't';
+			*r++ = ';';
+			break;
 		case 0x0000 ... 0x0008:
-		case 0x000B ... 0x001F:
+		case 0x000B ... 0x000C:
+		case 0x000E ... 0x0012:
+		case 0x0014 ... 0x0017:
+		case 0x001A ... 0x001B:
+		case 0x001E ... 0x001F:
 		case 0x007F:
-			log_message(ERROR, "forbidden char: %02x", *b);
+			log_message(ERROR, "forbidden char: %02x in %s", *b, s);
+			break;
 		default:
 			*r++ = *b;
 			break;
