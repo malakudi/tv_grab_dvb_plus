@@ -537,6 +537,47 @@ static void parseMJD(long int mjd, struct tm *t) {
 }
 
 /*
+ * Report the broadcast UTC time without changing the system clock.
+ * A TDT contains exactly five bytes of UTC data and no CRC.
+ */
+static bool reportTDT(const u_char *data, size_t len) {
+	if (len != TDT_LEN) {
+		log_message(WARNING, "invalid TDT section length: %zu", len);
+		return false;
+	}
+	const tdt_t *tdt = (const tdt_t *) data;
+	if (tdt->section_syntax_indicator
+			|| !CheckBcdChar(tdt->utc_time_h)
+			|| !CheckBcdChar(tdt->utc_time_m)
+			|| !CheckBcdChar(tdt->utc_time_s)
+			|| BcdCharToInt(tdt->utc_time_h) > 23
+			|| BcdCharToInt(tdt->utc_time_m) > 59
+			|| BcdCharToInt(tdt->utc_time_s) > 59) {
+		log_message(WARNING, "invalid TDT UTC time or section syntax");
+		return false;
+	}
+
+	// MJD 40587 is 1970-01-01. Use 64-bit arithmetic to avoid overflow.
+	int64_t seconds = (int64_t) (HILO(tdt->utc_mjd) - 40587) * 86400
+			+ BcdTimeToSeconds(tdt->utc_time);
+	time_t broadcast_time = (time_t) seconds;
+	time_t system_time = time(NULL);
+	struct tm broadcast_tm, system_tm;
+	char broadcast_str[64], system_str[64];
+	if ((int64_t) broadcast_time != seconds || system_time == (time_t) -1
+			|| !gmtime_r(&broadcast_time, &broadcast_tm)
+			|| !localtime_r(&system_time, &system_tm)
+			|| !strftime(broadcast_str, sizeof(broadcast_str), "%Y-%m-%d %H:%M:%S UTC", &broadcast_tm)
+			|| !strftime(system_str, sizeof(system_str), "%Y-%m-%d %H:%M:%S %z", &system_tm)) {
+		log_message(WARNING, "unable to convert TDT or system time");
+		return false;
+	}
+	log_message(INFO, "TDT: %s, system: %s, difference (TDT - system): %+.0f seconds",
+			broadcast_str, system_str, difftime(broadcast_time, system_time));
+	return true;
+}
+
+/*
  * Parse Event Information Table
  */
 static void parseEIT(u_char *data, size_t len) {
@@ -719,6 +760,7 @@ void readEventTables(int format, cFilter* filters)
 	int uncompressed;
 	float ratio;
 	int64_t lastReadTime = 0;
+	bool tdt_reported = false;
 
 	if (filters)
 	{
@@ -786,12 +828,13 @@ void readEventTables(int format, cFilter* filters)
 			continue;
 		}
 		log_message(TRACE, "tableid %d len %zu totallen %d.", GetTableId(tab), l, r);
-		if (!SI::CRC32::isValid((const char *) buf, r)) {
+		// Unlike TOT, TDT has no CRC. Report the first valid TDT only.
+		if (pid == DVB_TDT_PID && GetTableId(tab) == 0x70) {
+			if (!tdt_reported)
+				tdt_reported = reportTDT(buf, l);
+		} else if (!SI::CRC32::isValid((const char *) buf, r)) {
 			log_message(ERROR, "data or length is wrong for pid %d (0x%x) tableid %d (0x%x), len %d. skipping packet.",pid, pid, GetTableId(tab), GetTableId(tab), r);
 			crcerr_count++;
-			if (pid == DVB_TDT_PID && GetTableId(tab) == 112)
-			{
-			}
 		} else {
 			if (pid == dvb_eit_pid) parseEIT(buf, l);
 			if (pid == DVB_SDT_PID) {
@@ -800,7 +843,6 @@ void readEventTables(int format, cFilter* filters)
 				else
 					log_message(WARNING, "SDT section too short");
 			}
-			//if (pid == DVB_TDT_PID) do_nothing;
 		}
 		log_message(
 				TRACE,
