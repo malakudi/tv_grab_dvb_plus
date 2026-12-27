@@ -1,6 +1,8 @@
 #ifndef __DVBTEXT_H__
 #define __DVBTEXT_H__
 
+#include <stddef.h>
+
 /*
  * dvbtext.h
  *
@@ -25,6 +27,8 @@
 struct DvbTextEncoding {
 	char name[16];
 };
+// Length-delimited DVB text, returned as UTF-8 without XML escaping.
+extern const char *decode_dvb_text(const void *data, size_t len);
 extern const char *convert_text(const void *s, DvbTextEncoding *inherited = 0);
 extern char *xmlify(const char *s);
 extern char iso6937_encoding[32];

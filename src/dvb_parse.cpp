@@ -23,6 +23,30 @@
 
 char *compactspace(char *s);
 
+// libsi::String::getText() strips DVB character table selectors.
+static char *decodeSDTName(SI::String &text)
+{
+    if (!text.isValid() || text.getLength() <= 0)
+        return strdup("");
+
+    char *name = strdup(decode_dvb_text(text.getData().getData(), text.getLength()));
+
+    // Remove DVB formatting control codes after decoding, not UTF-8 bytes.
+    unsigned char *src = (unsigned char *) name;
+    unsigned char *dst = src;
+    while (*src) {
+        if (src[0] == 0xc2 && src[1] >= 0x80 && src[1] <= 0x9f) {
+            if (src[1] == 0x8a)
+                *dst++ = '\n';
+            src += 2;
+        } else {
+            *dst++ = *src++;
+        }
+    }
+    *dst = '\0';
+    return compactspace(name);
+}
+
 void parseSDT(u_char* data, int len, DvbChannel** sdtChannels)
 {
     SI::SDT sdt(data, false);
@@ -59,19 +83,11 @@ void parseSDT(u_char* data, int len, DvbChannel** sdtChannels)
                     {
                         SI::ServiceDescriptor * sd = (SI::ServiceDescriptor *) d;
                         log_message(TRACE, "  type 0x%x", sd->getServiceType());
-                        char NameBuf[1024];
-                        char ShortNameBuf[1024];
-                        char ProviderNameBuf[1024];
-                        sd->serviceName.getText(NameBuf, ShortNameBuf, sizeof(NameBuf), sizeof(ShortNameBuf));
-                        char *pn = compactspace(NameBuf);
-                        sd->providerName.getText(ProviderNameBuf, sizeof(ProviderNameBuf));
-                        char *provname = compactspace(ProviderNameBuf);
-                        log_message(TRACE, "   name %s prov %s", pn, provname);
-                        if (C->name == NULL) {
-                            asprintf(&C->name, "%s", pn);
-                            asprintf(&C->providername, "%s", provname);
-                            log_message(DEBUG, "found channel %d %d %d '%s' '%s'", C->Nid, C->Tid, C->Sid, C->name, C->providername);
-                        }
+                        if (C->name == NULL)
+                            C->name = decodeSDTName(sd->serviceName);
+                        if (C->providername == NULL)
+                            C->providername = decodeSDTName(sd->providerName);
+                        log_message(DEBUG, "found channel %d %d %d '%s' '%s'", C->Nid, C->Tid, C->Sid, C->name, C->providername);
                     }
                     break;
                 case SI::MultilingualServiceNameDescriptorTag:
@@ -85,9 +101,7 @@ void parseSDT(u_char* data, int len, DvbChannel** sdtChannels)
                             // name String
                             if (strncmp(n.languageCode, "aka", 3) == 0) {
                                 if (C->shortname == NULL) {
-                                    char b[100];
-                                    n.name.getText(b, sizeof(b));
-                                    C->shortname = strdup(b);
+                                    C->shortname = decodeSDTName(n.name);
                                 }
                             } else {
                                 if (!C->IsNameUpdated) {
@@ -95,9 +109,7 @@ void parseSDT(u_char* data, int len, DvbChannel** sdtChannels)
                                         free(C->name);
                                         C->name = NULL;
                                     }
-                                    char b[100];
-                                    n.name.getText(b, sizeof(b));
-                                    C->name = strdup(b);
+                                    C->name = decodeSDTName(n.name);
                                     C->IsNameUpdated = true;
                                 }
                             }

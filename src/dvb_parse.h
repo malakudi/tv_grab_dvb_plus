@@ -9,6 +9,7 @@ class DvbChannel
         unsigned short int Nid;
         unsigned short int Tid;
         unsigned short int Sid;
+        // Channel and provider names are stored as unescaped UTF-8.
         char * name;
         char * shortname;
         char * providername;

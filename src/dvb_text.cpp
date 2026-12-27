@@ -97,6 +97,61 @@ static const struct encoding {
 	/*[0x20 ... 0xFF] = {encoding_default, NULL},*/
 };
 
+/*
+ * Decode a length-delimited DVB string to UTF-8 without XML escaping.
+ * SDT names must retain their encoding selectors and may contain zero bytes.
+ */
+const char *decode_dvb_text(const void *data, size_t len) {
+	if (!data || len == 0)
+		return "";
+
+	const void *s = data;
+	unsigned char selector = ((const unsigned char *) data)[0];
+	char charset[16];
+	unsigned char *uncompressed = NULL;
+
+	if (selector == 0x1f) {
+		if (len < 2)
+			return "";
+		uncompressed = freesat_huffman_to_string((u_char *) data, len);
+		if (!uncompressed)
+			return "";
+		s = uncompressed;
+		len = strlen((const char *) s);
+		strcpy(charset, "UTF-8");
+	} else if (selector < 0x1f) {
+		if (selector == 0x10 && len < 3) {
+			log_message(WARNING, "truncated DVB text encoding selector");
+			return "";
+		}
+		if (encoding[selector].handler(charset, &s, encoding[selector].data))
+			return "";
+		len -= (const char *) s - (const char *) data;
+		if (selector == 0x11)
+			strcpy(charset, "UCS-2BE");
+	} else {
+		encoding_default(charset, &s, NULL);
+	}
+
+	iconv_t decoder = iconv_open("UTF-8", charset);
+	if (decoder == (iconv_t) -1) {
+		log_message(WARNING, "unsupported DVB text encoding %s: %s", charset, strerror(errno));
+		free(uncompressed);
+		return "";
+	}
+
+	char *inbuf = (char *) s;
+	char *outbuf = buf;
+	// Limit decoded names so that subsequent XML escaping also fits.
+	size_t outbytesleft = MAX - 1;
+	if (iconv(decoder, &inbuf, &len, &outbuf, &outbytesleft) == (size_t) -1)
+		log_message(WARNING, "DVB text conversion failed (%s): %s", charset, strerror(errno));
+	*outbuf = '\0';
+	iconv_close(decoder);
+	free(uncompressed);
+	return buf;
+}
+
 static char cs_old[16];
 static iconv_t cd;
 
