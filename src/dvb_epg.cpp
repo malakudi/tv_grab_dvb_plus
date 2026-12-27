@@ -243,11 +243,6 @@ static void writeLongEventDescriptions(const std::vector<ExtendedEventLanguage> 
 static void parseComponentDescription(void *data, enum CR round, int *seen) {
 	assert(GetDescriptorTag(data) == 0x50);
 	struct descr_component *dc = CastComponentDescriptor(data);
-	char buf[256];
-
-	int len = dc->descriptor_length;
-	strncpy(buf, (char *) &dc->data, len);
-	buf[len] = '\0';
 
 	switch (dc->stream_content) {
 	case 0x01: // Video Info
@@ -369,21 +364,43 @@ static int parsePrivateDataSpecifier(void *data) {
 	return GetPrivateDataSpecifier(data);
 }
 
-static void parseUnknown(u_char *data) {
-	struct descr_component *dc = (struct descr_component *) data;
-	char buf[256];
-
-	int len = GetDescriptorLength(data);
-	strncpy(buf, (char *) &dc->data, len);
-	buf[len] = '\0';
-
-	//printf("\t<!-- unknown id=\"%x\" len=\"%d\" value=\"%s\" -->\n", GetDescriptorTag(data), len, buf);
-}
-
 static void parseServiceDescription(void *data) {
 	assert(GetDescriptorTag(data) == 0x48);
 	struct descr_service *pr = CastServiceDescriptor(data);
 	log_message(DEBUG, "got a service descriptor %d", pr->provider_name_length);
+}
+
+/*
+ * Check descriptor payload lengths before any descriptor-specific fields
+ * are accessed. The generic header and declared payload are already in bounds.
+ */
+static bool validDescriptorPayload(u_char *data) {
+	size_t len = GetDescriptorLength(data);
+	switch (GetDescriptorTag(data)) {
+		case 0x48: // service descriptor
+			return len >= DESCR_SERVICE_LEN - DESCR_GEN_LEN;
+		case 0x4D: { // short event descriptor
+			if (len < 5)
+				return false;
+			struct descr_short_event *evt = CastShortEventDescriptor(data);
+			size_t name_len = evt->event_name_length;
+			if (name_len > len - 5)
+				return false;
+			return evt->data[name_len] <= len - 5 - name_len;
+		}
+		case 0x4E:
+			return validLongEventDescription(CastExtendedEventDescriptor(data));
+		case 0x50:
+			return len >= DESCR_COMPONENT_LEN - DESCR_GEN_LEN;
+		case 0x54:
+			return len % NIBBLE_CONTENT_LEN == 0;
+		case 0x55:
+			return len % PARENTAL_RATING_ITEM_LEN == 0;
+		case 0x5F:
+			return len >= 4;
+		default:
+			return true;
+	}
 }
 
 /*
@@ -406,6 +423,8 @@ static void parseDescription(u_char *data, size_t len) {
 				+ GetDescriptorLength(p)) {
 			if (DESCR_GEN_LEN + GetDescriptorLength(p) > (size_t) (data + len - p))
 				break;
+			if (!validDescriptorPayload(p))
+				continue;
 			struct descr_gen *desc = (struct descr_gen *) p;
 			switch (GetDescriptorTag(desc)) {
 				case 0:
@@ -466,9 +485,7 @@ static void parseDescription(u_char *data, size_t len) {
 				case 0x85: // Preferred Name Identifier Descriptor
 				case 0x86: // Eacem Stream Identifier Descriptor
 				default:
-					if (round == 0) {
-						parseUnknown((u_char *) desc);
-					}
+					break;
 			}
 		}
 		if (round == 2)
@@ -477,21 +494,26 @@ static void parseDescription(u_char *data, size_t len) {
 }
 
 /*
- * Check that program has at least a title as is required by xmltv.dtd
+ * Validate the complete descriptor loop and check for at least one valid title.
+ * Skip malformed descriptor payloads when their outer framing is still valid.
  */
 static bool validateDescription(u_char *data, size_t len) {
+	bool has_title = false;
 	u_char *p;
-	for (p = data; p < (u_char *) (data + len); p += DESCR_GEN_LEN
-			+ GetDescriptorLength(p)) {
-		struct descr_gen *desc = (struct descr_gen *) p;
-		if (GetDescriptorTag(desc) == 0x4D) {
-			struct descr_short_event *evtdesc = (struct descr_short_event *) p;
-			// make sure that title isn't empty
-			if (evtdesc->event_name_length)
-				return true;
+	for (p = data; p < data + len; p += DESCR_GEN_LEN + GetDescriptorLength(p)) {
+		if ((size_t) (data + len - p) < DESCR_GEN_LEN ||
+				DESCR_GEN_LEN + GetDescriptorLength(p) > (size_t) (data + len - p)) {
+			log_message(WARNING, "descriptor extends beyond event descriptor loop");
+			return false;
 		}
+		if (!validDescriptorPayload(p)) {
+			log_message(WARNING, "invalid descriptor payload: tag 0x%02x", GetDescriptorTag(p));
+			continue;
+		}
+		if (GetDescriptorTag(p) == 0x4D && CastShortEventDescriptor(p)->event_name_length)
+			has_title = true;
 	}
-	return false;
+	return has_title;
 }
 
 /*
@@ -518,6 +540,10 @@ static void parseMJD(long int mjd, struct tm *t) {
  * Parse Event Information Table
  */
 static void parseEIT(u_char *data, size_t len) {
+	if (len < EIT_LEN + 4) {
+		log_message(WARNING, "EIT section too short");
+		return;
+	}
 	struct eit *e = (struct eit *) data;
 	u_char *p;
 	struct tm dvb_time;
@@ -528,8 +554,20 @@ static void parseEIT(u_char *data, size_t len) {
 
 	for (p = (u_char *) (&e->data); p < (u_char *) (data + len); p
 			+= EIT_EVENT_LEN + GetEITDescriptorsLoopLength(p)) {
-		int skip_current_event = 0;
+		if ((size_t) (data + len - p) < EIT_EVENT_LEN) {
+			log_message(WARNING, "truncated EIT event header");
+			break;
+		}
+		size_t descriptors_len = GetEITDescriptorsLoopLength(p);
+		if (descriptors_len > (size_t) (data + len - p) - EIT_EVENT_LEN) {
+			log_message(WARNING, "EIT descriptor loop extends beyond section");
+			break;
+		}
 		struct eit_event *evt = (struct eit_event *) p;
+		// Validate before recording the event in the duplicate cache.
+		if (!validateDescription((u_char *) (&evt->data), descriptors_len))
+			continue;
+		int skip_current_event = 0;
 		struct chninfo *c;
 		// find existing information?
 		for (c = channels; c != NULL; c = c->next) {
@@ -568,10 +606,6 @@ static void parseEIT(u_char *data, size_t len) {
 			//alarm(timeout);
 		}
 
-		// No program info at end! Just skip it
-		if (GetEITDescriptorsLoopLength(evt) == 0)
-			continue;
-
 		parseMJD(HILO(evt->mjd), &dvb_time);
 
 		dvb_time.tm_sec = BcdCharToInt(evt->start_time_s);
@@ -593,12 +627,6 @@ static void parseEIT(u_char *data, size_t len) {
 			if (ignore_bad_dates)
 				continue;
 		}
-		// a program must have a title that isn't empty
-		if (!validateDescription((u_char *) (&evt->data),
-					GetEITDescriptorsLoopLength(evt))) {
-			continue;
-		}
-
 		programme_count++;
 
 		if ((start_time >= start_of_period) && (start_time < end_of_period)) {
@@ -741,18 +769,22 @@ void readEventTables(int format, cFilter* filters)
 		if (r <= 0)
 			continue;
 		packet_count++;
+		if ((size_t) r < sizeof(struct si_tab)) {
+			log_message(WARNING, "section header too short");
+			continue;
+		}
 		// File input contains EIT sections, not raw transport stream packets.
 		if (!filters && (GetTableId(buf) < 0x4e || GetTableId(buf) > 0x6f))
 			continue;
-		if (!filters && (size_t) r < EIT_LEN + 4) {
-			log_message(ERROR, "EIT section too short");
-			continue;
-		}
 		struct si_tab *tab = (struct si_tab *) buf;
 		if (GetTableId(tab) == 0) {
 			continue;
 		}
 		l = sizeof(struct si_tab) + GetSectionLength(tab);
+		if (l != (size_t) r) {
+			log_message(WARNING, "section length mismatch: declared %zu, received %d", l, r);
+			continue;
+		}
 		log_message(TRACE, "tableid %d len %zu totallen %d.", GetTableId(tab), l, r);
 		if (!SI::CRC32::isValid((const char *) buf, r)) {
 			log_message(ERROR, "data or length is wrong for pid %d (0x%x) tableid %d (0x%x), len %d. skipping packet.",pid, pid, GetTableId(tab), GetTableId(tab), r);
@@ -762,7 +794,12 @@ void readEventTables(int format, cFilter* filters)
 			}
 		} else {
 			if (pid == dvb_eit_pid) parseEIT(buf, l);
-			if (pid == DVB_SDT_PID) parseSDT(buf, l, &fullChannels);
+			if (pid == DVB_SDT_PID) {
+				if (l >= SDT_LEN + 4)
+					parseSDT(buf, l, &fullChannels);
+				else
+					log_message(WARNING, "SDT section too short");
+			}
 			//if (pid == DVB_TDT_PID) do_nothing;
 		}
 		log_message(
