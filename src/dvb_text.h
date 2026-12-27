@@ -21,7 +21,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-extern const char *convert_text(const char *s);
+extern const char *convert_text(const void *s);
 extern char *xmlify(const char *s);
 extern char iso6937_encoding[32];
 

@@ -100,7 +100,7 @@ static void parseEventDescription(void *data, enum ER round) {
 	if (round == TITLE) {
 		if (!evtlen)
 			return;
-		strncpy(evt, (char *) &evtdesc->data, evtlen);
+		memcpy(evt, (char *) &evtdesc->data, evtlen);
 		evt[evtlen] = '\0';
 		printf("\t<title lang=\"%s\">%s</title>\n", lookup_language(
 				&evtdesc->lang_code1), convert_text(evt));
@@ -109,7 +109,7 @@ static void parseEventDescription(void *data, enum ER round) {
 
 	if (round == SUB_TITLE) {
 		int dsclen = evtdesc->data[evtlen];
-		strncpy(dsc, (char *) &evtdesc->data[evtlen + 1], dsclen);
+		memcpy(dsc, (char *) &evtdesc->data[evtlen + 1], dsclen);
 		dsc[dsclen] = '\0';
 
 		if (*dsc) {
@@ -141,7 +141,7 @@ static void parseLongEventDescription(void *data) {
 		struct item_extended_event *name = (struct item_extended_event *) p;
 		int name_len = name->item_description_length;
 		assert(p + ITEM_EXTENDED_EVENT_LEN + name_len < data_end);
-		strncpy(dsc, (char *) &name->data, name_len);
+		memcpy(dsc, (char *) &name->data, name_len);
 		dsc[name_len] = '\0';
 		printf("%s: ", convert_text(dsc));
 
@@ -150,7 +150,7 @@ static void parseLongEventDescription(void *data) {
 		struct item_extended_event *value = (struct item_extended_event *) p;
 		int value_len = value->item_description_length;
 		assert(p + ITEM_EXTENDED_EVENT_LEN + value_len < data_end);
-		strncpy(dsc, (char *) &value->data, value_len);
+		memcpy(dsc, (char *) &value->data, value_len);
 		dsc[value_len] = '\0';
 		printf("%s; ", convert_text(dsc));
 
@@ -159,7 +159,7 @@ static void parseLongEventDescription(void *data) {
 	struct item_extended_event *text = (struct item_extended_event *) p;
 	int len = text->item_description_length;
 	if (non_empty && len) {
-		strncpy(dsc, (char *) &text->data, len);
+		memcpy(dsc, (char *) &text->data, len);
 		dsc[len] = '\0';
 		printf("%s", convert_text(dsc));
 	}

@@ -35,31 +35,31 @@
 static char buf[MAX * 6]; /* UTF-8 needs up to 6 bytes */
 static char result[MAX * 6]; /* xml-ification needs up to 6 bytes */
 
-static int encoding_default(char *t, const char **s, const char *d) {
+static int encoding_default(char *t, const void **s, const char *d) {
 	strncpy(t, iso6937_encoding, 16);
 	return 0;
 }
-static int encoding_fixed(char *t, const char **s, const char *d) {
+static int encoding_fixed(char *t, const void **s, const char *d) {
 	strncpy(t, d, 16);
-	*s += 1;
+	*(const char **)s += 1;
 	return 0;
 }
-static int encoding_freesat(char *t, const char **s, const char *d) {
+static int encoding_freesat(char *t, const void **s, const char *d) {
 	strncpy(t, d, 16);
 	return 0;
 }
-static int encoding_variable(char *t, const char **s, const char *d) {
-	int i = ((unsigned char) *s[1] << 8) + (unsigned char) *s[2];
+static int encoding_variable(char *t, const void **s, const char *d) {
+	int i = ((unsigned char) (*(const char **)s)[1] << 8) + (unsigned char) (*(const char **)s)[2];
 	snprintf(t, 16, d, i);
-	*s += 3;
+	*(const char **)s += 3;
 	return 0;
 }
-static int encoding_reserved(char *t, const char **s, const char *d) {
-	log_message(WARNING, "reserved encoding: %02x", *s[0]);
+static int encoding_reserved(char *t, const void **s, const char *d) {
+	log_message(WARNING, "reserved encoding: %02x", (*(const char **)s)[0]);
 	return 1;
 }
 static const struct encoding {
-	int (*handler)(char *t, const char **s, const char *d);
+	int (*handler)(char *t, const void **s, const char *d);
 	const char *data;
 } encoding[256] = {
 	/*[0x00] =*/ {encoding_reserved, NULL},
@@ -105,11 +105,12 @@ static iconv_t cd;
  * If the buffer is Freesat huffman encoded, then decode that.
  * Text is converted to UTF-8 and XML entities are encoded.
  */
-const char *convert_text(const char *s) {
+const char *convert_text(const void *s) {
 	char cs_new[16];
 	size_t ret;
 
-	int i = (int) (unsigned char) s[0];
+	if (!s) return NULL;
+	int i = (int) (unsigned char) ((const char *)s)[0];
 	if (i < 0x1F) {
 		if (encoding[i].handler(cs_new, &s, encoding[i].data))
 			return "";
@@ -118,7 +119,7 @@ const char *convert_text(const char *s) {
 			return "";
 	}
 	if (i == 0x1F) {
-		s = (char *) freesat_huffman_to_string((unsigned char *) s, strlen(s));
+		s = (char *) freesat_huffman_to_string((unsigned char *) s, strlen((const char *)s));
 	}
 	if (strncmp(cs_old, cs_new, 16)) {
 		if (cd) {
@@ -134,7 +135,7 @@ const char *convert_text(const char *s) {
 	} // if
 
 	char *inbuf = (char *) s;
-	size_t inbytesleft = strlen(s);
+	size_t inbytesleft = strlen((const char *)s);
 	char *outbuf = (char *) buf;
 	size_t outbytesleft = sizeof(buf);
 	ret = iconv(cd, &inbuf, &inbytesleft, &outbuf, &outbytesleft);
