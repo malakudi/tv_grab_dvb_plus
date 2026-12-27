@@ -23,6 +23,6 @@
 
 extern const char *convert_text(const char *s);
 extern char *xmlify(const char *s);
-extern const char *iso6937_encoding;
+extern char iso6937_encoding[32];
 
 #endif

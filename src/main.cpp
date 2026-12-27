@@ -83,6 +83,9 @@ char * xmltvidformat = NULL;
 char * bouquet_filter = NULL;
 bool show_bouquets = false;
 
+/* The spec says ISO-6937, but many stations get it wrong and use ISO-8859-1. */
+char iso6937_encoding[32] = "ISO6937";
+
 #define TUNECONF "tune.conf"
 char* tuneconf = NULL;
 int frequency = -1;
@@ -98,7 +101,7 @@ cFilter * filters = NULL;
 static void usage() {
 	fprintf(
 			stderr,
-			"usage: %s [-h] [-c] [-D] [-d] [-I] [-k] [-p] [-q] [-S] [-u] [-x] [-a adapter] [-C file] [-f format] [-F freq] [-h hours] [-i file] [-n days] [-O days] [-o file] [-s sharedir] [-t timeout]\n\n"
+			"usage: %s [-h] [-c] [-D] [-d] [-I] [-k] [-p] [-q] [-S] [-u] [-x] [-a adapter] [-C file] [-f format] [-F freq] [-h hours] [-i file] [-n days] [-O days] [-o file] [-s sharedir] [-e encoding] [-t timeout]\n\n"
 				"\t-h (--help)               output this help text\n"
 				"\t-b (--bouquet) name       use a name for bouquet filter\n"
 				"\t-B (--show-bouquets)      show all bouquets\n"
@@ -139,6 +142,7 @@ static void usage() {
 				"\t-o (--output)  file       write output to file (default stdout)\n"
 				"\t-s (--share)   sharedir   specify the location of the metatdata for the grabber\n"
 				"\t                          (default %s)\n"
+				"\t-e (--encoding) encoding  Define default encoding of characters, overriding ISO-6937\n"
 				"\t-t (--timeout) timeout    stop after timeout seconds of no new data (default 10)\n"
 				"\n", ProgName, demux, conf);
 	exit(1);
@@ -196,6 +200,7 @@ static int do_options(int arg_count, char **arg_strings) {
 			{"stats", 0, 0, 'S'},
 			{"sharedir", 1, 0, 's'},
 			{"timeout", 1, 0, 't'},
+			{"encoding", 1, 0, 'e'},
 			{"tunefile", 1, 0, 'C'},
 			{"updated-info", 0, 0, 'u'},
 			{"short-xml", 0, 0, 'x'},
@@ -209,7 +214,7 @@ static int do_options(int arg_count, char **arg_strings) {
 
 	while (1) {
 		int c = getopt_long(arg_count, arg_strings,
-				"a:b:BC:cDd:F:f:H:hIi:kn:O:o:pqSs:Tt:uxX:", Long_Options, &Option_Index);
+				"a:b:BC:cDd:e:F:f:H:hIi:kn:O:o:pqSs:Tt:uxX:", Long_Options, &Option_Index);
 		if (c == EOF)
 			break;
 		switch (c) {
@@ -237,6 +242,9 @@ static int do_options(int arg_count, char **arg_strings) {
 			break;
 		case 'd':
 			log_level(optarg);
+			break;
+		case 'e':
+			sprintf(iso6937_encoding, "%s", optarg);
 			break;
 		case 'F':
 			frequency = atoi(optarg);

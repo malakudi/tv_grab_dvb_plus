@@ -35,9 +35,6 @@
 static char buf[MAX * 6]; /* UTF-8 needs up to 6 bytes */
 static char result[MAX * 6]; /* xml-ification needs up to 6 bytes */
 
-/* The spec says ISO-6937, but many stations get it wrong and use ISO-8859-1. */
-const char *iso6937_encoding = "ISO6937";
-
 static int encoding_default(char *t, const char **s, const char *d) {
 	strncpy(t, iso6937_encoding, 16);
 	return 0;
