@@ -373,6 +373,7 @@ void set_start_and_end_times(void) {
 	tmCurrent->tm_hour = 0;
 	tmCurrent->tm_min = 0;
 	tmCurrent->tm_sec = 0;
+	tmCurrent->tm_isdst = -1;
 	midnight_today = mktime(tmCurrent);
 	start_of_period = midnight_today + (day_offset * SECONDS_PER_DAY);
 	if (days != 0) {
