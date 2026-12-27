@@ -191,7 +191,7 @@ static void collectLongEventDescription(const descr_extended_event *levt,
  * Decode an already validated descriptor without opening or closing XML tags.
  */
 static void parseLongEventDescription(const descr_extended_event *levt,
-		std::string &description) {
+		std::string &description, DvbTextEncoding &text_encoding) {
 	char dsc[256];
 	const u_char *p = levt->data;
 	const u_char *items_end = p + levt->length_of_items;
@@ -214,16 +214,17 @@ static void parseLongEventDescription(const descr_extended_event *levt,
 	if (len) {
 		memcpy(dsc, p, len);
 		dsc[len] = '\0';
-		description += convert_text(dsc);
+		description += convert_text(dsc, &text_encoding);
 	}
 }
 
 static void writeLongEventDescriptions(const std::vector<ExtendedEventLanguage> &languages) {
 	for (size_t i = 0; i < languages.size(); i++) {
 		std::string description;
+		DvbTextEncoding text_encoding = {};
 		for (int j = 0; j < 16; j++) {
 			if (languages[i].parts[j])
-				parseLongEventDescription(languages[i].parts[j], description);
+				parseLongEventDescription(languages[i].parts[j], description, text_encoding);
 		}
 		// Even incomplete descriptor sequences must produce well-formed XML.
 		if (!description.empty())

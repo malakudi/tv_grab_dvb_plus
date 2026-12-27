@@ -36,7 +36,7 @@ static char buf[MAX * 6]; /* UTF-8 needs up to 6 bytes */
 static char result[MAX * 6]; /* xml-ification needs up to 6 bytes */
 
 static int encoding_default(char *t, const void **s, const char *d) {
-	strncpy(t, iso6937_encoding, 16);
+	snprintf(t, 16, "%s", iso6937_encoding);
 	return 0;
 }
 static int encoding_fixed(char *t, const void **s, const char *d) {
@@ -105,7 +105,7 @@ static iconv_t cd;
  * If the buffer is Freesat huffman encoded, then decode that.
  * Text is converted to UTF-8 and XML entities are encoded.
  */
-const char *convert_text(const void *s) {
+const char *convert_text(const void *s, DvbTextEncoding *inherited) {
 	char cs_new[16];
 	size_t ret;
 
@@ -114,6 +114,9 @@ const char *convert_text(const void *s) {
 	if (i < 0x1F) {
 		if (encoding[i].handler(cs_new, &s, encoding[i].data))
 			return "";
+	} else if (i >= 0x20 && inherited && inherited->name[0]) {
+		// Some broadcasters omit the selector on continuation fragments.
+		strncpy(cs_new, inherited->name, sizeof(cs_new));
 	} else {
 		if (encoding_default(cs_new, &s, NULL))
 			return "";
@@ -133,6 +136,12 @@ const char *convert_text(const void *s) {
 		} // if
 		strncpy(cs_old, cs_new, 16);
 	} // if
+
+	// Remember explicit character-set selectors only in the caller's context.
+	if (inherited && i < 0x1F)
+		strncpy(inherited->name, cs_new, sizeof(inherited->name));
+	else if (inherited && i == 0x1F)
+		inherited->name[0] = '\0'; // Freesat compression is not an inherited encoding.
 
 	char *inbuf = (char *) s;
 	size_t inbytesleft = strlen((const char *)s);

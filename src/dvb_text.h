@@ -21,7 +21,11 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-extern const char *convert_text(const void *s);
+// Optional encoding state for consecutive fragments of the same DVB text.
+struct DvbTextEncoding {
+	char name[16];
+};
+extern const char *convert_text(const void *s, DvbTextEncoding *inherited = 0);
 extern char *xmlify(const char *s);
 extern char iso6937_encoding[32];
 
