@@ -49,6 +49,8 @@ extern bool ignore_updates;
 extern time_t start_of_period; // only print programmes that fall between this...
 extern time_t end_of_period; // ...and this
 
+extern int dvb_eit_pid;
+
 static int packet_count = 0;
 static int programme_count = 0;
 static int update_count = 0;
@@ -575,7 +577,7 @@ void readEventTables(int format, cFilter* filters)
 	}
 
 	while (1) {
-		int pid = DVB_EIT_PID;
+		int pid = dvb_eit_pid;
 		if (filters)
 		{
 			if ((getTime() - finishTime) >= 0) {
@@ -628,17 +630,9 @@ void readEventTables(int format, cFilter* filters)
 			{
 			}
 		} else {
-			switch (pid)
-			{
-				case DVB_EIT_PID:
-					parseEIT(buf, l);
-					break;
-				case DVB_SDT_PID:
-					parseSDT(buf, l, &fullChannels);
-					break;
-				case DVB_TDT_PID:
-					break;
-			}
+			if (pid == dvb_eit_pid) parseEIT(buf, l);
+			if (pid == DVB_SDT_PID) parseSDT(buf, l, &fullChannels);
+			//if (pid == DVB_TDT_PID) do_nothing;
 		}
 		log_message(
 				TRACE,

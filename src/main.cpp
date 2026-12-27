@@ -67,6 +67,8 @@ int time_offset = 0;
 time_t start_of_period; // only print programmes that fall between this...
 time_t end_of_period; // ...and this
 
+int dvb_eit_pid = 18; // default DVB EIT pid
+
 bool ignore_bad_dates = true;
 bool ignore_updates = true;
 bool use_shortxmlids = false;
@@ -130,6 +132,7 @@ static void usage() {
 				"\t                            optional . modifier, e.g. %%.r or %%-.r adds . before or after parameter\n"
 				"\t-u (--updated-info)       output updated info (will result in repeated information) (default false)\n"
 				"\t-a (--adapter) adapter#   change the adapter number (default 0)\n"
+				"\t-P (--eitpid) pid#        select different pid for EIT, defaults to 0x12\n"
 				"\t-F (--freq)    freq       frequency to tune in Hz (default don't tune)\n"
 				"\t-C (--tuneconf) file      file to load for tuning details, from w_scan or dvbtools (default sharedir/tune.conf\n"
 				"\t-d (--debug)   level      output debug infoi (none|trace|debug|warning|error) (default error)\n"
@@ -195,6 +198,7 @@ static int do_options(int arg_count, char **arg_strings) {
 			{"days", 1, 0, 'n'},
 			{"offset", 1, 0, 'O'},
 			{"output", 1, 0, 'o'},
+			{"eitpid", 1, 0, 'P'},
 			{"preferredmethod", 0, 0, 'p'},
 			{"quiet", 0, 0, 'q'},
 			{"stats", 0, 0, 'S'},
@@ -214,7 +218,7 @@ static int do_options(int arg_count, char **arg_strings) {
 
 	while (1) {
 		int c = getopt_long(arg_count, arg_strings,
-				"a:b:BC:cDd:e:F:f:H:hIi:kn:O:o:pqSs:Tt:uxX:", Long_Options, &Option_Index);
+				"a:b:BC:cDd:e:F:f:H:hIi:kn:O:o:p:P:qSs:Tt:uxX:", Long_Options, &Option_Index);
 		if (c == EOF)
 			break;
 		switch (c) {
@@ -313,6 +317,9 @@ static int do_options(int arg_count, char **arg_strings) {
 			}
 			dup2(fd, STDOUT_FILENO);
 			close(fd);
+			break;
+		case 'P':
+			dvb_eit_pid = atoi(optarg);
 			break;
 		case 'p':
 			preferredmethod();
@@ -438,7 +445,7 @@ static int openInput(int format) {
 			log_message(TRACE, "set up DVB filter");
 			filters->AddFilter(0x14, 0x70, 0xfc); // TOT && TDT
 			filters->AddFilter(0x11, 0x42, 0xff); // SDT
-			filters->AddFilter(DVB_EIT_PID, 0x00, 0x00);
+			filters->AddFilter(dvb_eit_pid, 0x00, 0x00);
 			break;
 		case DATA_FORMAT_FREESAT:
 			log_message(TRACE, "set up Freesat filter");

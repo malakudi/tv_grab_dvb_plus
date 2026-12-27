@@ -21,7 +21,6 @@
  */
 
 #define DVB_SDT_PID 17
-#define DVB_EIT_PID 18
 #define DVB_TDT_PID 20
 
 class cFilter;
