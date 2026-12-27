@@ -51,7 +51,7 @@ int load_channel_table(char *chanidfile) {
  * For DVB and Freesat, chanid is the ServiceID
  * If the key is not found then return a manufactured channel id
  */
-const char *dvbxmltvid(int chanid) {
+const char *dvbxmltvid(int chanid, int tsid) {
 	char *id;
 	const char *c;
 
@@ -62,10 +62,21 @@ const char *dvbxmltvid(int chanid) {
 		if (c) {
 			return c;
 		} else {
-			return NULL;
+			/* Also check SID.TSID */
+			asprintf(&id, "%d.%d", chanid, tsid);
+			c = slookup(channelid_table, id);
+			free(id);
+			if (c) {
+				return c;
+			} else {
+				return NULL;
+			}
 		}
 	}
-	asprintf(&id, "%d.dvb.guide", chanid);
+	if (use_shortxmlids)
+		asprintf(&id, "%d.dvb.guide", chanid);
+	else
+		asprintf(&id, "%d.%d.dvb.guide", chanid, tsid);
 	return id;
 }
 

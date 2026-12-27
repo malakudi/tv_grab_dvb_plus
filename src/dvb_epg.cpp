@@ -534,7 +534,7 @@ static void parseEIT(u_char *data, size_t len) {
 		programme_count++;
 
 		if ((start_time >= start_of_period) && (start_time < end_of_period)) {
-			xmltvid = dvbxmltvid(GetServiceId(e));
+			xmltvid = dvbxmltvid(GetServiceId(e),GetTSId(e));
 			if (xmltvid != NULL) {
 				printf("<programme channel=\"%s\" ", xmltvid);
 				strftime(date_strbuf, sizeof(date_strbuf),
@@ -656,7 +656,7 @@ void writeChannels(int format) {
 	for (c = fullChannels; c != NULL; c = c->next) {
 		//if (c->IsEpg)
 		{
-			xmltvid = dvbxmltvid(c->Sid);
+			xmltvid = dvbxmltvid(c->Sid,c->Tid);
 			if (xmltvid != NULL) {
 				printf("<channel id=\"%s\">\n", xmltvid);
 				printf("\t<!-- number>%d</number -->\n", c->ChannelId);

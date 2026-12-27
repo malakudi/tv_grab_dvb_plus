@@ -89,6 +89,7 @@ typedef struct si_tab {
 #define GetSectionNumber(x) ((pat_t *)(x))->section_number
 #define GetLastSectionNumber(x) ((pat_t *)(x))->last_section_number
 #define GetServiceId(x) HILO(((eit_t *)(x))->service_id)
+#define GetTSId(x) HILO(((eit_t *)(x))->transport_stream_id)
 #define GetLastTableId(x) ((eit_t *)(x))->segment_last_table_id
 #define GetSegmentLastSectionNumber(x) ((eit_t *)(x))->segment_last_section_number
 

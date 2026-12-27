@@ -23,7 +23,7 @@
 #define CHANIDENTS    "channel_ids"
 
 extern int load_channel_table(char *chanidfile);
-extern const char *dvbxmltvid(int chanid);
+extern const char *dvbxmltvid(int chanid, int tsid);
 extern const char *formattedxmltvid(
 		int skynumber, 
 		int channelid, 
